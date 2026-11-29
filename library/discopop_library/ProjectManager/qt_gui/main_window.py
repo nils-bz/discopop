@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QSplitter, QTabWidget, QWidge
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
 from discopop_library.ProjectManager.qt_gui import widgets
+from discopop_library.ProjectManager.qt_gui.ai_task_executor import PredefinedAITaskExecutor
 from discopop_library.ProjectManager.qt_gui.panel import Panel
 from discopop_library.ProjectManager.qt_gui.panels.autotuning_panel import AutotuningPanel
 from discopop_library.ProjectManager.qt_gui.panels.config_list_panel import ConfigListPanel
@@ -44,6 +45,8 @@ from discopop_library.ProjectManager.qt_gui.tabs import (
     TAB_PATTERN_DETECTION as TAB_PATTERN_DETECTION,
     TAB_REPORT as TAB_REPORT,
 )
+from discopop_library.ProjectManager.services.ai_tasks import AutomatedAISetupTask
+from discopop_library.ProjectManager.services.assistant_backends import model_factory_from_environment
 from discopop_library.ProjectManager.services.project_lock import LockHolder, ProjectLock
 from discopop_library.ProjectManager.services.project_state import (
     AutotuningFinished,
@@ -101,7 +104,7 @@ class MainWindow(QMainWindow):
         self.project_state = ProjectState()
         self._lock_changes = _LockChanges(self)
         self._lock_changes.changed.connect(self._publish_project_busy)
-        self.project_lock = ProjectLock(self._lock_changes.changed.emit)
+        self.project_lock = ProjectLock(self._lock_changes.changed.emit) # prevent inferences between AI agent and GUI actions
         self.panels: List[Panel] = []
 
         self.status = StatusLine()
@@ -151,6 +154,14 @@ class MainWindow(QMainWindow):
         self.patch_repair_panel = PatchRepairPanel(args, state, status, project_lock=lock)
         self.autotuning_panel = AutotuningPanel(args, state, status, self, project_lock=lock)
         self.assistant_panel = AssistantPanel(args, state, status, parent=self, project_lock=lock)
+        self._ai_tasks = PredefinedAITaskExecutor(
+            self,
+            args,
+            state,
+            status,
+            self.project_lock,
+            model_factory_from_environment()
+        )
         self.config_list = ConfigListPanel(
             args,
             state,
@@ -158,7 +169,8 @@ class MainWindow(QMainWindow):
             confirm_leave_config=self.editor_panel.confirm_leave,
             open_compilation_editor=self.editor_panel.open_compilation_editor,
             tabs=self,
-            project_lock=lock,
+            start_ai_setup=lambda: self._ai_tasks.run(AutomatedAISetupTask()),
+            project_lock=lock
         )
         self.panels.append(self.config_list)
 

@@ -58,13 +58,15 @@ class ConfigListPanel(Panel):
         status: StatusLine,
         confirm_leave_config: Callable[[], bool],
         open_compilation_editor: Callable[[], None],
+        start_ai_setup: Optional[Callable[[], None]],
         tabs: TabHost,
         parent: Optional[QWidget] = None,
         *,
-        project_lock: Optional[ProjectLock] = None,
+        project_lock: Optional[ProjectLock] = None
     ) -> None:
         super().__init__(arguments, project_state, status, parent, project_lock=project_lock)
         self._confirm_leave_config = confirm_leave_config
+        self._start_ai_setup = start_ai_setup
         self._open_compilation_editor = open_compilation_editor
         self._tabs = tabs
         self.config_dir = arguments.project_config_dir
@@ -302,7 +304,7 @@ class ConfigListPanel(Panel):
         self.open_configuration_wizard()
 
     def open_configuration_wizard(self) -> None:
-        wizard = ConfigurationWizard(self.arguments, self)
+        wizard = ConfigurationWizard(self.arguments, parent=self, start_ai_setup=self._start_ai_setup)
         wizard.finished.connect(lambda _code, w=wizard: self._wizard_finished(w))  # type: ignore[misc]
         self._wizard = wizard
         wizard.open()

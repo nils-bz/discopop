@@ -14,10 +14,12 @@ Ported from ``gui/ConfigurationWizard.py`` and ``gui/wizard_steps.py``; what the
 """
 
 import json
+import logging
 import os
+from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QTextCharFormat, QTextCursor, Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
@@ -26,12 +28,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QWizard,
-    QWizardPage,
+    QWizardPage, QPushButton,
 )
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
 from discopop_library.ProjectManager.qt_gui import dialogs, widgets
 from discopop_library.ProjectManager.qt_gui.job_adapter import start_work
+from discopop_library.ProjectManager.services.assistant import SETUP_DIRECTORY
 from discopop_library.ProjectManager.services.configurations import (
     WizardData,
     write_seq_settings,
@@ -78,7 +81,7 @@ The wizard will help you with:
 
 After completing this wizard, your project will be ready to use with DiscoPoP.
 
-Click "Next >" to begin."""  # noqa: E501
+Click "Next >" to begin manually or let AI do the work for you."""  # noqa: E501
 
 WRITE_ACCESS_TEXT = """Write access to the parent folder has been detected.
 
@@ -132,7 +135,6 @@ def script_text(editor: widgets.ScriptEditor) -> str:
     """The content of a script editor as a file content: it ends with a newline (as the Tk editor's did)."""
     text = editor.text()
     return text if text.endswith("\n") else text + "\n"
-
 
 class PlaceholderScriptEditor(widgets.ScriptEditor):
     """A script editor that starts with a shebang and a grey example line, which disappears at the first key or click.
@@ -198,7 +200,11 @@ def _label(text: str, wrap: bool = False) -> QLabel:
 
 
 class ConfigurationWizard(QWizard):
-    def __init__(self, arguments: ProjectManagerArguments, parent: Optional[QWidget] = None) -> None:
+    def __init__(self,
+        arguments: ProjectManagerArguments,
+        start_ai_setup: Optional[Callable[[], None]],
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.arguments = arguments
         self.result_name: Optional[str] = None
@@ -211,6 +217,9 @@ class ConfigurationWizard(QWizard):
         self.setButtonText(QWizard.WizardButton.NextButton, "Next >")
         self.setButtonText(QWizard.WizardButton.BackButton, "< Back")
         self.setButtonText(QWizard.WizardButton.FinishButton, "Finish")
+        self.setButtonText(QWizard.WizardButton.CancelButton, "Cancel")
+
+        self._start_ai_setup_callback = start_ai_setup
 
         self.steps = [
             self._welcome_step(),
@@ -244,7 +253,24 @@ class ConfigurationWizard(QWizard):
     # --- the steps ---
 
     def _welcome_step(self) -> _Step:
-        return self._step(0, _label(WELCOME_TEXT, wrap=True))
+        if not self._start_ai_setup_callback:
+            return self._step(0, _label(WELCOME_TEXT, wrap=True))
+        self.ai_setup_button = widgets.primary_button("Let AI set up the project", self._start_ai_setup)
+        self.ai_setup_button.setAutoDefault(False) # prevent from being automatically clicked if hitting enter
+        step = self._step(0, _label(WELCOME_TEXT, wrap=True), self.ai_setup_button)
+        layout = step.layout()
+        assert isinstance(layout, QVBoxLayout)
+        layout.setAlignment(self.ai_setup_button, Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch(1)
+        return step
+
+    def _start_ai_setup(self) -> None:
+        if self._start_ai_setup_callback is None:
+            logging.getLogger("Wizard").warning("Tried to start AI setup without a callback, will do nothing.")
+            return
+        if self._start_ai_setup_callback():
+            self.done(QWizard.DialogCode.Rejected)  # skip "Are you sure question?" in reject()
+
 
     def _write_access_step(self) -> _Step:
         parent_folder = os.path.dirname(self.arguments.project_root)

@@ -12,16 +12,55 @@ Panels call them through the module (``dialogs.show_error(...)``), never import 
 replace them here, as a modal dialog would block a test (and does not show at all on the offscreen platform).
 """
 
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QLineEdit, QMessageBox, QWidget
+
+
+class ProgressBox(QMessageBox):
+    def __init__(self,
+        parent: Optional[QWidget],
+        title: str,
+        message: str,
+        on_cancel: Optional[Callable[[], None]]
+    ) -> None:
+        super().__init__(
+            QMessageBox.Icon.Information,
+            title,
+            message,
+            QMessageBox.StandardButton.Cancel,
+            parent
+        )
+        self._on_cancel = on_cancel
+        self._running = True
+
+    def done(self, result: int) -> None: # called by cancel button
+        if not self._running:
+            super().done(result)
+            return
+        self.button(QMessageBox.StandardButton.Cancel).setEnabled(False)
+        self.setText("Stopping...")
+        self._on_cancel()
+
+    def finish(self, message: str, icon: QMessageBox.Icon = None) -> None: # called by external process whose process is shown by this box
+        self._running = False
+        self.setText(message)
+        if icon is not None:
+            self.setIcon(icon)
+        self.setStandardButtons(QMessageBox.StandardButton.Ok)
 
 
 def _message_box(parent: Optional[QWidget], icon: QMessageBox.Icon, title: str, message: str) -> QMessageBox:
     box = QMessageBox(icon, title, message, QMessageBox.StandardButton.Ok, parent)
     # long messages (tracebacks, file lists) stay selectable for a bug report
     box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return box
+
+
+def show_progress(parent: QWidget, title: str, message: str, on_cancel: Optional[Callable[[], None]]) -> ProgressBox:
+    box = ProgressBox(parent, title, message, on_cancel)
+    box.open()
     return box
 
 

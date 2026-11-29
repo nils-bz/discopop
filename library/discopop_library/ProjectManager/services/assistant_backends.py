@@ -23,7 +23,7 @@ Providers:
 
 import os
 from dataclasses import dataclass
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Callable
 
 from discopop_library.ProjectManager.services.assistant import ModelSession
 
@@ -102,3 +102,8 @@ def make_session(backend: ResolvedBackend) -> ModelSession:
     from discopop_library.ProjectManager.services.assistant_anthropic import AnthropicSession
 
     return AnthropicSession(model=backend.model, base_url=backend.base_url, api_key=backend.api_key)
+
+
+def model_factory_from_environment() -> Callable[[], ModelSession]:
+    """A new AI agent session with the backend configured by environment variables."""
+    return lambda: make_session(resolve_backend())
