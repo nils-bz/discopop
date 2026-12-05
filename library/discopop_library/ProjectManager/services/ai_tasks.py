@@ -7,6 +7,7 @@ from discopop_library.ProjectManager.services import assistant
 from discopop_library.ProjectManager.services.assistant import ToolModule, ModelSession, Assistant
 from discopop_library.ProjectManager.services.jobs import WorkContext
 from discopop_library.ProjectManager.services.project_state import ConfigurationsChanged
+from discopop_library.ProjectManager.utilities.deriveSettingsFiles import derive_settings_files
 
 
 class PredefinedAITask(ABC):
@@ -38,6 +39,10 @@ class PredefinedAITask(ABC):
     def verify(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
         """Called once AI has finished its work, verifies the result and raises in case of invalid result."""
 
+    def finish(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
+        """Called after successful ``verify`` execution and is responsible for every missing part, the AI does not do
+        by itself."""
+
     def changes(self) -> List[object]:
         """The ProjectState events which needs to be published afterward."""
         return []
@@ -66,6 +71,11 @@ class AutomatedAISetupTask(PredefinedAITask):
     def verify(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
         ...
 
+    def finish(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
+        # Derives dp, hd and par settings from the automatically created seq_settings.json.
+        derive_settings_files(arguments.project_config_dir, overwrite=False)
+        work.output("Derived 'dp_settings.json', 'hd_settings.json' and 'par_settings.json' from 'seq_settings.json'.\n")
+
     def changes(self) -> List[object]:
         return [ConfigurationsChanged()]
 
@@ -93,3 +103,4 @@ def run_ai_task(
     assistant.run_turn(task.user_message(), work)
     if not work.cancel_event.is_set():
         task.verify(arguments, work)
+        task.finish(arguments, work)
