@@ -35,6 +35,7 @@ from discopop_library.ProjectManager.qt_gui import dialogs, widgets
 from discopop_library.ProjectManager.qt_gui.job_adapter import start_work
 from discopop_library.ProjectManager.qt_gui.panel import Panel
 from discopop_library.ProjectManager.qt_gui.status import StatusLine
+from discopop_library.ProjectManager.services import assistant
 from discopop_library.ProjectManager.services.assistant import (
     Assistant,
     EditProposal,
@@ -132,6 +133,8 @@ class AssistantPanel(Panel):
         self.apply_button.clicked.connect(self.apply_selected)
         self.reject_button = QPushButton("Reject")
         self.reject_button.clicked.connect(self.reject_selected)
+        self.explain_button = QPushButton("Explain")
+        self.explain_button.clicked.connect(self.explain_selected)
 
         chat = QWidget()
         chat_layout = QVBoxLayout(chat)
@@ -151,6 +154,7 @@ class AssistantPanel(Panel):
         review_layout.addLayout(lists)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
+        buttons.addWidget(self.explain_button)
         buttons.addWidget(self.reject_button)
         buttons.addWidget(self.apply_button)
         review_layout.addLayout(buttons)
@@ -259,7 +263,7 @@ class AssistantPanel(Panel):
 
     def _create_assistant(self, _work: WorkContext) -> Assistant:
         # on the worker thread: touches no widget
-        return Assistant(self.arguments.project_root, self._model_factory(), self._tool_loader())
+        return Assistant(self.arguments.project_root, self._model_factory(), self._tool_loader(), True)
 
     def _on_assistant_created(self, event: WorkEvent) -> None:
         if not isinstance(event, WorkFinished):
@@ -292,10 +296,8 @@ class AssistantPanel(Panel):
         if proposal is None:
             self.diff_view.clear()
         else:
-            diff = difflib.unified_diff(
-                proposal.old.splitlines(), proposal.new.splitlines(), proposal.path, proposal.path, lineterm=""
-            )
-            self.diff_view.setPlainText("\n".join(diff))
+            diff_text = assistant.to_proposal_diff(proposal)
+            self.diff_view.setPlainText("\n".join(diff_text))
         self._update_buttons()
 
     def apply_selected(self) -> None:
@@ -305,17 +307,18 @@ class AssistantPanel(Panel):
         try:
             apply_proposal(self.arguments.project_root, proposal)
         except (OSError, ValueError) as e:
-            dialogs.show_error(self, "Apply change", str(e))
+            dialogs.show_error(self, "Apply Change Failed", str(e))
             return
         # the model learns about it with the next message; the results are stale now (get_project_status says so)
         self._append("You", f"[applied proposal {proposal.id} to {proposal.path}]")
         self._remove_selected()
 
     def reject_selected(self) -> None:
-        proposal = self._selected()
-        if proposal is not None:
-            self._append("You", f"[rejected proposal {proposal.id}]")
-            self._remove_selected()
+        selected_proposal = self._selected()
+        if selected_proposal is None:
+            return
+        self._append("You", f"[rejected proposal {selected_proposal.id}]")
+        self._remove_selected()
 
     def _remove_selected(self) -> None:
         proposal = self._selected()
@@ -323,6 +326,28 @@ class AssistantPanel(Panel):
             del self._proposals[proposal.id]
         self.proposal_list.takeItem(self.proposal_list.currentRow())
         self._show_diff()
+
+    def explain_selected(self) -> None:
+        selected_proposal = self._selected()
+        if selected_proposal is None:
+            return
+        project_root = self.arguments.project_root
+        model_factory = self._model_factory
+        tool_loader = self._assistant.tool_modules
+        self._runner = start_work(
+            self,
+            lambda work: assistant.explain_proposal(
+                project_root,
+                selected_proposal,
+                model_factory,
+                tool_loader,
+                work
+            ),
+            self._handle
+        )
+        self._append("You", f"[explain proposal {selected_proposal.id}]")
+        self.status.set("Explaining proposal...", widgets.STATUS_BUSY)
+        self._update_buttons()
 
     def _update_buttons(self) -> None:
         is_running = self._runner is not None
@@ -333,3 +358,4 @@ class AssistantPanel(Panel):
         has_selection = self._selected() is not None
         self.apply_button.setEnabled(has_selection and not is_running)
         self.reject_button.setEnabled(has_selection)
+        self.explain_button.setEnabled(has_selection and not is_running and self._assistant is not None)

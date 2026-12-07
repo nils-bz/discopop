@@ -144,7 +144,7 @@ def test_assistant_does_not_run_a_call_with_unreadable_arguments(tmp_path: Path)
         answer("Sorry."),
     )
     session = OpenAICompatibleSession("http://h/v1", "m", "k", transport=server)
-    assistant = Assistant(str(tmp_path), session, [])
+    assistant = Assistant(str(tmp_path), session, [], True)
     events: "queue.Queue[WorkEvent]" = queue.Queue()
     work = WorkContext(events, threading.Event())
 

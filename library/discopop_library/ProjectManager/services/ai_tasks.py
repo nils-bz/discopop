@@ -16,6 +16,7 @@ class PredefinedAITask(ABC):
     title: str
     running_message: str
     success_message: str = "The task was completed successfully."
+    requires_edits: bool
 
     @abstractmethod
     def load_tools(self) -> List[ToolModule]:
@@ -36,12 +37,16 @@ class PredefinedAITask(ABC):
         The returned string informs the user why it cannot start."""
         return None
 
+    @abstractmethod
     def verify(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
         """Called once AI has finished its work, verifies the result and raises in case of invalid result."""
+        ...
 
+    @abstractmethod
     def finish(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
         """Called after successful ``verify`` execution and is responsible for every missing part, the AI does not do
         by itself."""
+        ...
 
     def changes(self) -> List[object]:
         """The ProjectState events which needs to be published afterward."""
@@ -52,6 +57,7 @@ class AutomatedAISetupTask(PredefinedAITask):
     title = "Automated AI Setup"
     success_message = "The project has been setup successfully."
     running_message = "AI is currently setting up the project."
+    requires_edits = True
 
     def load_tools(self) -> List[ToolModule]:
         return assistant.load_setup_tools()
@@ -97,6 +103,7 @@ def run_ai_task(
         arguments.project_root,
         model_factory(),
         task.load_tools(),
+        task.requires_edits,
         task.system_prompt(arguments),
         task.source_dir()
     )

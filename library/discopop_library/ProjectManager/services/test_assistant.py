@@ -82,7 +82,12 @@ def test_discopop_tool_gets_project_path_and_coerced_arguments(project: Path) ->
         ModelTurn("", [ToolCall("t1", "gather_data", {"limit": "3"})]),
         ModelTurn("Done.", []),
     )
-    assistant = Assistant(str(project), model, [fake_tool("gather_data", "pipeline ran", calls)])
+    assistant = Assistant(
+        str(project),
+        model,
+        [fake_tool("gather_data", "pipeline ran", calls)],
+        True
+    )
     work, events = work_context()
 
     result = assistant.run_turn("profile it", work)
@@ -99,7 +104,12 @@ def test_error_of_a_tool_is_passed_to_the_model(project: Path) -> None:
         ModelTurn("", [ToolCall("t1", "get_hotspots", {"limit": "many"}), ToolCall("t2", "nope", {})]),
         ModelTurn("Sorry.", []),
     )
-    assistant = Assistant(str(project), model, [fake_tool("get_hotspots", "", [])])
+    assistant = Assistant(
+        str(project),
+        model,
+        [fake_tool("get_hotspots", "", [])],
+        True
+    )
 
     assistant.run_turn("hotspots?", work_context()[0])
 
@@ -127,7 +137,7 @@ def test_read_source_and_propose_edit(project: Path) -> None:
         ),
         ModelTurn("See the proposal.", []),
     )
-    assistant = Assistant(str(project), model, [])
+    assistant = Assistant(str(project), model, [], True)
 
     result = assistant.run_turn("parallelize", work_context()[0])
 
@@ -147,7 +157,7 @@ def test_read_source_and_propose_edit(project: Path) -> None:
 
 def test_files_outside_of_the_project_are_refused(project: Path) -> None:
     model = ScriptedModel(ModelTurn("", [ToolCall("t1", "read_source", {"file_path": "../secret"})]), ModelTurn("", []))
-    Assistant(str(project), model, []).run_turn("x", work_context()[0])
+    Assistant(str(project), model, [], True).run_turn("x", work_context()[0])
     assert model.tool_results[0][0].is_error
     with pytest.raises(ValueError):
         apply_proposal(str(project), EditProposal(1, "/etc/passwd", "a", "b", ""))
@@ -158,7 +168,7 @@ def test_cancel_stops_before_the_next_model_call(project: Path) -> None:
     work, events = work_context()
     work.cancel_event.set()
 
-    Assistant(str(project), model, []).run_turn("x", work)
+    Assistant(str(project), model, [], True).run_turn("x", work)
 
     assert model.turns, "the model was not called"
     assert outputs(events) == ["[stopped]"]
