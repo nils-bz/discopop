@@ -230,10 +230,6 @@ def load_setup_tools() -> List[Any]:
     """The tool modules of the installed MCP server required for project setup ; ImportError when it is not installed."""
     return [importlib.import_module(f"mcp_server.tools.{name}") for name in SETUP_MCP_TOOL_MODULES]
 
-def load_explain_tools() -> List[Any]:
-    """The tool modules of the installed MCP server required for explaining a suggestion ; ImportError when it is not installed."""
-    return [importlib.import_module(f"mcp_server.tools.{name}") for name in EXPLAIN_MCP_TOOL_MODULES]
-
 
 def _without_project_path(schema: Dict[str, Any]) -> Dict[str, Any]:
     properties = {k: v for k, v in schema.get("properties", {}).items() if k != "project_path"}
@@ -317,7 +313,7 @@ def explain_proposal(
 ) -> TurnResult:
     """Employs an agent to explain the given parallelization suggestion."""
     changed_lines = find_edited_lines(proposal, project_root)
-    explainer = Assistant(project_root, model_factory(), load_explain_tools(), False, EXPLAIN_PROPOSAL_PROMPT)
+    explainer = Assistant(project_root, model_factory(), tool_modules, False, EXPLAIN_PROPOSAL_PROMPT)
     return explainer.run_turn(build_explain_message(proposal, changed_lines), work)
 
 

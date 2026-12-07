@@ -297,7 +297,7 @@ class AssistantPanel(Panel):
             self.diff_view.clear()
         else:
             diff_text = assistant.to_proposal_diff(proposal)
-            self.diff_view.setPlainText("\n".join(diff_text))
+            self.diff_view.setPlainText(diff_text)
         self._update_buttons()
 
     def apply_selected(self) -> None:
