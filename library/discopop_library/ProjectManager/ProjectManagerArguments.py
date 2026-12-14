@@ -82,6 +82,11 @@ class ProjectManagerArguments(GeneralArguments):
     list_runs: bool = False
     delete_runs: Optional[str] = None
     activate_run: Optional[str] = None
+    # The model behind the Assistant tab of the Qt GUI; None: from the environment or the default, see
+    # discopop_library.ProjectManager.services.assistant_backends.
+    assistant_provider: Optional[str] = None
+    assistant_model: Optional[str] = None
+    assistant_base_url: Optional[str] = None
     # derived values
     dot_dp: str = ""
     project_dir: str = ""
