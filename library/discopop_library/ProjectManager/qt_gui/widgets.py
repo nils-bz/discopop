@@ -251,6 +251,8 @@ def _chrome_rules(palette: Optional[QPalette]) -> str:
             f"QWidget#{CONFIG_BAR_NAME} {{ background-color: {card}; border: 1px solid {card_border};"
             " border-radius: 10px; }",
             f"QFrame#{SIDEBAR_NAME} {{ background-color: {background}; border-right: 1px solid palette(mid); }}",
+            # the assistant panel on the right, separated from the pages as the sidebar on the left
+            f"QWidget#{ASSISTANT_PANEL_NAME} {{ border-left: 1px solid palette(mid); }}",
             f"QStatusBar#{STATUS_BAR_NAME} {{ background-color: {background}; border-top: 1px solid palette(mid); }}",
             # the configurations in the selector: the selected one in a light shade of the highlight color, as
             # the selected stage of the sidebar; the others as plain text, shaded while hovered
@@ -503,6 +505,7 @@ BANNER_NAME = "warningBanner"
 # the frame of the main window and the configuration selector (see _chrome_rules)
 CONFIG_BAR_NAME = "configBar"
 SIDEBAR_NAME = "appSidebar"
+ASSISTANT_PANEL_NAME = "assistantPanel"
 STATUS_BAR_NAME = "appStatusBar"
 CONFIG_TABS_NAME = "configTabs"
 # the least width of the text of a configuration tab (its padding comes on top)

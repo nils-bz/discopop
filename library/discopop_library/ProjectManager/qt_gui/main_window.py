@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from discopop_library.ProjectManager.qt_gui.panels.assistant_panel import AssistantPanel
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
 from discopop_library.ProjectManager.qt_gui import dialogs, llm_dialogs, llm_logic, preferences, theme, widgets
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("DiscoPoP Project Manager")
         self.setWindowIcon(QIcon(ICON_PATH))
-        self.resize(1600, 1000)
+        self.resize(1900, 1000)
         self.setMinimumSize(1100, 700)
         self.arguments = arguments
         self.was_initialized = was_initialized
@@ -195,6 +196,7 @@ class MainWindow(QMainWindow):
         # the stages whose panel offers "Next: ..." after a successful run
         self._offered: Set[str] = set()
 
+        self._build_assistant_panel()
         self._build_panels()
         self._build_frame()
         self._build_menu_bar()
@@ -202,6 +204,20 @@ class MainWindow(QMainWindow):
         self.show_tab(TAB_EDITOR)
 
     # --- assembly ---
+
+    def _build_assistant_panel(self) -> None:
+        """Create the assistant panel and wire it by defining how it reacts to certain events and the callbacks"""
+        args, state, status = self.arguments, self.project_state, self.status
+
+        self._assistant_width = 300
+        self.right_toggle = QToolButton()
+        self.right_toggle.setText("Assistant")
+        self.right_toggle.setCheckable(True)
+        self.right_toggle.setChecked(True)
+        self.right_toggle.clicked.connect(self.toggle_right_panel)
+        self.statusBar().addPermanentWidget(self.right_toggle)
+
+        self.assistant_panel = AssistantPanel(args, state, status, parent=self)
 
     def _build_panels(self) -> None:
         """Create the panels and wire them: the events each one reacts to beyond its own, and the callbacks."""
@@ -522,9 +538,12 @@ class MainWindow(QMainWindow):
         self.content_splitter.setStretchFactor(1, 0)
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(self.content_splitter)
+        self.splitter.addWidget(self.assistant_panel)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([220, 1380])
+        self.splitter.setStretchFactor(2, 0)
+        self.splitter.setCollapsible(2, True)
+        self.splitter.setSizes([220, 1380, 300])
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -843,3 +862,22 @@ class MainWindow(QMainWindow):
         self._status_timer.stop()
         self.cancel_running_jobs()
         super().closeEvent(event)
+
+    def toggle_right_panel(self) -> None:
+        sizes = self.splitter.sizes()
+        if sizes[2] > 0:
+            self._assistant_width = sizes[2]
+            sizes[1] += sizes[2]
+            sizes[2] = 0
+        else:
+            width = self._assistant_width
+            sizes[1] -= width
+            sizes[2] = width
+        self.splitter.setSizes(sizes)
+        self._sync_right_toggle()
+
+    def _sync_right_toggle(self) -> None:
+        width = self.splitter.sizes()[2]
+        if width > 0:
+            self._right_width = width
+        self.right_toggle.setChecked(width > 0)
