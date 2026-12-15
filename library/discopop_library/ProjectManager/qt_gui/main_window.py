@@ -36,6 +36,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from discopop_library.ProjectManager.services.ai_tasks import AutomatedAISetupTask
+
+from discopop_library.ProjectManager.qt_gui.ai_task_executor import PredefinedAITaskExecutor
+
 from discopop_library.ProjectManager.qt_gui.panels.assistant_panel import AssistantPanel
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
@@ -95,6 +99,7 @@ from discopop_library.ProjectManager.services.project_state import (
 )
 from discopop_library.BlockerResolution.prompt_store import custom_prompt_dir
 from discopop_library.ProjectManager.services.suggestions import suggestions_fingerprint
+from discopop_library.ProjectManager.services.assistant_backends import model_factory_from_environment
 from discopop_library.ProjectManager.services.workflow_status import (
     EXPERT_STAGES,
     StageStatus,
@@ -217,6 +222,14 @@ class MainWindow(QMainWindow):
         self.right_toggle.clicked.connect(self.toggle_right_panel)
         self.statusBar().addPermanentWidget(self.right_toggle)
 
+        self._ai_tasks = PredefinedAITaskExecutor(
+            self,
+            args,
+            state,
+            status,
+            model_factory_from_environment()
+        )
+
         self.assistant_panel = AssistantPanel(args, state, status, parent=self)
 
     def _build_panels(self) -> None:
@@ -253,6 +266,7 @@ class MainWindow(QMainWindow):
             state,
             status,
             confirm_leave_config=self.editor_panel.confirm_leave,
+            start_ai_setup=lambda: self._ai_tasks.run(AutomatedAISetupTask()),
             tabs=self,
         )
         self.panels.append(self.config_list)
@@ -543,7 +557,7 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
         self.splitter.setCollapsible(2, True)
-        self.splitter.setSizes([220, 1380, 300])
+        self.splitter.setSizes([220, 1280, 400])
 
         central = QWidget()
         layout = QVBoxLayout(central)

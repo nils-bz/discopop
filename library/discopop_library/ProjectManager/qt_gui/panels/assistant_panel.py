@@ -17,8 +17,9 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
-    QLabel,
+    QLayout,
     QListWidget,
     QPlainTextEdit,
     QPushButton,
@@ -35,6 +36,7 @@ from discopop_library.ProjectManager.qt_gui import dialogs, widgets
 from discopop_library.ProjectManager.qt_gui.job_adapter import start_work
 from discopop_library.ProjectManager.qt_gui.panel import Panel
 from discopop_library.ProjectManager.qt_gui.status import StatusLine
+from discopop_library.ProjectManager.qt_gui.widgets import CARD_NAME
 from discopop_library.ProjectManager.services import assistant
 from discopop_library.ProjectManager.services.assistant import (
     Assistant,
@@ -87,6 +89,17 @@ TEXT_STYLES = {
     }
 }
 
+def _as_card(title: str, content: QLayout) -> QFrame:
+    """A titled card in the look of :class:`widgets.FormSection`, holding ``content`` (which takes the free height):
+    a FormSection's form layout would not let the transcript and the diff grow with the card."""
+    frame = QFrame()
+    frame.setObjectName(CARD_NAME)
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(14, 10, 14, 12)
+    outer.setSpacing(8)
+    outer.addWidget(widgets.heading_label(title))
+    outer.addLayout(content, 1)
+    return frame
 
 class AssistantPanel(Panel):
     def __init__(
@@ -137,32 +150,35 @@ class AssistantPanel(Panel):
         )
         self.explain_button = widgets.create_button("Explain", self.explain_selected)
 
-        chat = QWidget()
-        chat_layout = QVBoxLayout(chat)
-        chat_layout.addWidget(self.transcript)
+        chat_layout = QVBoxLayout()
+        chat_layout.setContentsMargins(0, 0, 0, 0)
+        chat_layout.addWidget(self.transcript, 1)
         row = QHBoxLayout()
         row.addWidget(self.input, 1)
         row.addWidget(self.send_button)
         row.addWidget(self.stop_button)
         chat_layout.addLayout(row)
+        chat_card = _as_card("Chat", chat_layout)
 
-        review = QWidget()
-        review_layout = QVBoxLayout(review)
-        review_layout.addWidget(QLabel("Proposed changes (not applied until you apply them):"))
+        review_layout = QVBoxLayout()
+        review_layout.setContentsMargins(0, 0, 0, 0)
+        review_layout.addWidget(widgets.caption_label("Not applied until you apply them."))
         lists = QHBoxLayout()
         lists.addWidget(self.proposal_list, 1)
         lists.addWidget(self.diff_view, 3)
-        review_layout.addLayout(lists)
+        review_layout.addLayout(lists, 1)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         buttons.addWidget(self.explain_button)
         buttons.addWidget(self.reject_button)
         buttons.addWidget(self.apply_button)
         review_layout.addLayout(buttons)
+        review_card = _as_card("Proposed changes", review_layout)
+        self._review_card_section = widgets.CollapsibleSection("Proposed Changes", review_card)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.addWidget(chat)
-        splitter.addWidget(review)
+        splitter.addWidget(chat_card)
+        splitter.addWidget(self._review_card_section)
         splitter.setSizes([500, 220])
         # a border on the left separates the panel from the pages (a plain QWidget draws a style sheet's border only
         # with WA_StyledBackground)
@@ -227,6 +243,8 @@ class AssistantPanel(Panel):
             item.setData(Qt.ItemDataRole.UserRole, proposal.id)
             self.proposal_list.addItem(item)
 
+        if result.proposals:
+            self._review_card_section.set_expanded(True)
         if result.proposals and self.proposal_list.currentRow() < 0:
             self.proposal_list.setCurrentRow(0)
 
@@ -273,7 +291,13 @@ class AssistantPanel(Panel):
 
     def _create_assistant(self, _work: WorkContext) -> Assistant:
         # on the worker thread: touches no widget
-        return Assistant(self.arguments.project_root, self._model_factory(), self._tool_loader())
+        return Assistant(
+            self.arguments.project_root,
+            self.arguments.project_config_dir,
+            self._model_factory(),
+            self._tool_loader(),
+            True
+        )
 
     def _on_assistant_created(self, event: WorkEvent) -> None:
         if not isinstance(event, WorkFinished):
@@ -342,12 +366,14 @@ class AssistantPanel(Panel):
         if selected_proposal is None:
             return
         project_root = self.arguments.project_root
+        project_config_dir = self.arguments.project_config_dir
         model_factory = self._model_factory
         tool_loader = self._assistant.tool_modules
         self._runner = start_work(
             self,
             lambda work: assistant.explain_proposal(
                 project_root,
+                project_config_dir,
                 selected_proposal,
                 model_factory,
                 tool_loader,

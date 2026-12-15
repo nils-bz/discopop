@@ -25,7 +25,7 @@ class WizardLauncherMixin(ConfigManagerMixinBase):
             self._open_configuration_wizard()
 
     def _open_configuration_wizard(self) -> None:
-        wizard = ConfigurationWizard(self, self.arguments)  # type: ignore
+        wizard = ConfigurationWizard(self, self.arguments, None)  # type: ignore
         self.wait_window(wizard)  # type: ignore
         self.update_idletasks()  # type: ignore
         self._refresh_config_list()

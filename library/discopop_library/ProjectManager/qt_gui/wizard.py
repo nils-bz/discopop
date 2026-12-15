@@ -14,6 +14,7 @@ Ported from ``gui/ConfigurationWizard.py`` and ``gui/wizard_steps.py``; what the
 """
 
 import json
+import logging
 import os
 from typing import Callable, Dict, Optional, Sequence, Tuple
 
@@ -207,19 +208,37 @@ class ConfigurationWizard(QWizard):
     collapsed on the page they belong to. Refer to the pages by ``build_page`` & co., not by index.
     """
 
-    def __init__(self, arguments: ProjectManagerArguments, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+            self,
+            arguments: ProjectManagerArguments,
+            start_ai_setup: Optional[Callable[[], bool]],
+            parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.arguments = arguments
         self.result_name: Optional[str] = None
         self.step_data = WizardData()
         self.setWindowTitle("Configuration Assistant")
-        self.resize(1000, 850)
-        self.setMinimumSize(800, 650)
+        self.resize(1100, 900)
+        self.setMinimumSize(900, 700)
         self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
         self.setOption(QWizard.WizardOption.NoBackButtonOnStartPage, False)
         self.setButtonText(QWizard.WizardButton.NextButton, "Next >")
         self.setButtonText(QWizard.WizardButton.BackButton, "< Back")
         self.setButtonText(QWizard.WizardButton.FinishButton, "Finish")
+
+        self.setOption(QWizard.WizardOption.HaveCustomButton1, True)
+        self.setButtonText(QWizard.WizardButton.CustomButton1, "Let AI set up the project")
+        self.customButtonClicked.connect(self._start_ai_setup)
+        self.setButtonLayout([
+            QWizard.WizardButton.CustomButton1,
+            QWizard.WizardButton.Stretch,
+            QWizard.WizardButton.BackButton,
+            QWizard.WizardButton.NextButton,
+            QWizard.WizardButton.FinishButton,
+            QWizard.WizardButton.CancelButton
+        ])
+
+        self._start_ai_setup_callback = start_ai_setup
 
         self.help_buttons: Dict[str, QPushButton] = {}
         self.build_page = self._build_page()
@@ -231,6 +250,13 @@ class ConfigurationWizard(QWizard):
             self.addPage(step)
         self.currentIdChanged.connect(self._update_title)
         self._update_title(self.startId())
+
+    def _start_ai_setup(self) -> None:
+        if self._start_ai_setup_callback is None:
+            logging.getLogger("Wizard").warning("Tried to start AI setup without a callback, will do nothing.")
+            return
+        if self._start_ai_setup_callback():
+            self.done(QWizard.DialogCode.Rejected)  # skip "Are you sure question?" in reject()
 
     def _hint_row(self, text: str, filename: str) -> QWidget:
         """A short text with the Help button of ``filename`` (a key of ``HELP_TEXTS``, the texts of Project Setup)."""
