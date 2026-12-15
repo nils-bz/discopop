@@ -31,7 +31,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
-from discopop_library.ProjectManager.services.configurations import has_real_configuration
+from discopop_library.ProjectManager.services import configurations
+from discopop_library.ProjectManager.services.configurations import has_real_configuration, WizardData
 from discopop_library.ProjectManager.services.jobs import WorkContext
 from discopop_library.ProjectManager.services.project_state import HotspotsChanged, PatternsChanged, ResultsChanged
 from discopop_library.ProjectManager.services.wizard import compilation_work
@@ -49,6 +50,13 @@ MCP_TOOL_MODULES = (
     "run_configuration",
 )
 
+# the tools of the MCP server offered to the model during the setup process
+SETUP_MCP_TOOL_MODULES = (
+    "set_compile_script",
+    "create_execution_configuration",
+    "run_configuration"
+)
+
 # the tools of the MCP server offered to the model during explanation of a suggestion
 EXPLAIN_MCP_TOOL_MODULES = ("get_hotspots", "explain_parallelization")
 
@@ -62,13 +70,70 @@ _CHANGES = {
 MAX_STEPS = 25
 MAX_READ_LINES = 400
 
+MAX_LISTED_FILES = 300
+_SKIPPED_DIRS = {
+    ".discopop",
+    ".git",
+    "CMakeFiles",
+    "venv",
+    ".venv",
+    "__pycache__"
+}
+
 SYSTEM_PROMPT = (
     "You are the assistant of the DiscoPoP GUI, a tool that finds parallelism in C/C++ programs by profiling them. "
     "The user has the project at {project} open. Use the tools to answer from measured data: get_project_status "
     "first, gather_data when results are missing or stale, then get_hotspots, get_parallelization_suggestions, "
     "explain_parallelization and get_side_effects. Read code with read_source. You cannot change files: propose "
     "every change with propose_edit; the user reviews and applies it, then run_configuration checks that it builds, "
-    "gives the same results and runs faster. Answer briefly; name files and lines."
+    "gives the same results and runs faster. Answer briefly and in plain text without Markdown; name files and lines."
+)
+
+SETUP_DIRECTORY = "program"
+SETUP_PROMPT = (
+    "You are an assistant of the DiscoPoP GUI, a tool that finds parallelism in C/C++ programs by profiling them.\n"
+    "Your task is to setup the project whose root is {project}. The user provides the source code, build files and "
+    "potential input data and puts them into the project root in the '{program}' subdirectory.\n\n"
+    "The setup should result in compile script capable of building the program with an associated execution "
+    "configuration called 'default' that runs the program. Both parts can be verified using the 'run_configuration' "
+    "tool.\n"
+    "Your work should be done in the order you can see below:\n"
+    "1. Call 'list_files' in order to read the build (e.g. Makefile, CMakeLists.txt) and the source files. This allows "
+    "you to understand which files belong to the user's program, what the executable is called and which arguments and "
+    "inputs it expects.\n"
+    "2. Call 'set_compiler_settings' to set the compilers along their flags without hardcoding them in the script.\n"
+    "3. Call 'set_compile_script' to write the compile script. Pass third-party code inside {program} (e.g. "
+    "{program}/third_party, {program}/build/_deps) as excluded_directories relative to the project root.\n"
+    "4. Check if the program allows for any kind of verification of the correctness of its output. This could be "
+    "realized by reference output provided by user (e.g. expected*, reference*, *.ref, a tests/ directory with "
+    "expected results, ...). If you find a possibility, build a sh script capable of realizing this correctness "
+    "verification and pass its body via 'validate_script_body' to 'create_execution_configuration' (see next step). If "
+    "the verification requires a differently compiled binary, use 'set_compile_script(purpose='validate') to create "
+    "the corresponding compile script.\n"
+    "5. Call 'create_execution_configuration' to create the execution configuration with the config name 'default'.\n"
+    "6. Call 'run_configuration' to run the configuration with the config name 'default'. If the build or run fails, "
+    "inspect the errors and fix the compile script accordingly. Then, call 'run_configuration' again to verify the "
+    "fixes. Repeat this process until you produced a working compile script and run configuration.\n\n"
+    "Rules:\n"
+    "- Scripts run from the project root, not from '{program}'. Therefore, use paths like '{program}/src/main.cpp', "
+    "or 'make -C {program}' or 'cd {program}' first.\n"
+    "- The script body MUST use '$CC'/'$CXX' for compilers AND '$CFLAGS'/'$CXXFLAGS' for flags — never hardcode "
+    "compiler names like g++ or clang++. Pass them on to make, cmake or other build tools. If a build file ignores "
+    "them, report it.\n"
+    "- Use the smallest valid input data to run the user's program as the profiled run is up to 100x slower. The run "
+    "should not depend on keyboard input. If the program reads 'stdin', feed the input from a file.\n"
+    "- Never force a script to succeed by some artificial methods (e.g. 'exit 0', 'true' in place of the real build or "
+    "run). If you consistently fail to build or run the program (e.g. a library or input file missing), stop the "
+    "setup and report why the program could not be built or run.\n"
+    "- Do not install any software or access the network.\n"
+    "- Put the outputs of the build (objects, executables, CMake files) into one build directory below '{program}', "
+    "e.g. '{program}/build', not next to the sources. Therefore, configure CMake with "
+    "'cmake -S {program} -B {program}/build', create the directory first for direct compiler calls "
+    "('mkdir -p {program}/build && $CXX $CXXFLAGS {program}/main.cpp -o {program}/build/app'). Build systems that only "
+    "build in place (most plain Makefiles) are fine as they are but name them in the report.\n\n"
+    "Once you're done, report the following in a few sentences: How is the program built? Which input does the config "
+    "use? Does the build use '-fopenmp'? Does the program print its own timing, as a candidate for the measured "
+    "runtime. Anything suspicious you encountered what's worth for the user to check."
 )
 
 EXPLAIN_PROPOSAL_PROMPT = (
@@ -176,6 +241,11 @@ def load_mcp_tools() -> List[Any]:
     return [importlib.import_module(f"mcp_server.tools.{name}") for name in MCP_TOOL_MODULES]
 
 
+def load_setup_tools() -> List[Any]:
+    """The tool modules of the installed MCP server required for project setup ; ImportError when it is not installed."""
+    return [importlib.import_module(f"mcp_server.tools.{name}") for name in SETUP_MCP_TOOL_MODULES]
+
+
 def _without_project_path(schema: Dict[str, Any]) -> Dict[str, Any]:
     properties = {k: v for k, v in schema.get("properties", {}).items() if k != "project_path"}
     required = [r for r in schema.get("required", []) if r != "project_path"]
@@ -215,6 +285,52 @@ _PROPOSE_EDIT = ToolSpec(
     },
 )
 
+_LIST_FILES = ToolSpec(
+    "list_files",
+    "List the files the project contains along their sizes: sources, build files, scripts and input data.",
+    {
+        "type": "object",
+        "properties": {
+            "directory": {
+                "type": "string",
+                "description": "Relative to the project root. Default: the whole project.",
+            }
+        },
+        "additionalProperties": False
+    }
+)
+
+_SET_COMPILER_SETTINGS = ToolSpec(
+    "set_compiler_settings",
+    "Set the compilers and flags of the project's builds (seq_settings.json). The compile script (compile.sh) receives "
+    "them as $CC, $CXX, $CFLAGS and $CXXFLAGS. The settings of the profiling, hotspot and parallel builds are derived "
+    "from them. Therefore, put every flag the program needs to compile (language standard, include paths, defines, "
+    "optimization) here instead of statically encoding them in the compile script. Don't add '-fopenmp' or "
+    "DiscoPoP-specific flags as they're added for the builds that need them separately.",
+    {
+        "type": "object",
+        "properties": {
+            "cc": {
+                "type": "string",
+                "description": "C compiler, e.g. clang (the default)."
+            },
+            "cxx": {
+                "type": "string",
+                "description": "C++ compiler, e.g. clang++ (the default)."
+            },
+            "cflags": {
+                "type": "string",
+                "description": "Flags of C files, e.g. '-O2 -std=c11'; may be empty."
+            },
+            "cxxflags": {
+                "type": "string",
+                "description": "Flags of C++ files, e.g. '-O2 -std=c++17 -Iinclude'; may be empty."
+            }
+        },
+        "required": ["cc", "cxx", "cflags", "cxxflags"],
+        "additionalProperties": False,
+    }
+)
 
 def resolve_in_project(project_root: str, relative: str) -> Path:
     """``relative`` below the project root; ValueError for a path outside of it."""
@@ -236,6 +352,7 @@ def apply_proposal(project_root: str, proposal: EditProposal) -> None:
 
 def explain_proposal(
         project_root: str,
+        project_config_dir: str,
         proposal: EditProposal,
         model_factory: Callable[[], ModelSession],
         tool_modules: List[ToolModule],
@@ -243,7 +360,7 @@ def explain_proposal(
 ) -> TurnResult:
     """Employs an agent to explain the given parallelization suggestion."""
     changed_lines = find_edited_lines(proposal, project_root)
-    explainer = Assistant(project_root, model_factory(), tool_modules, EXPLAIN_PROPOSAL_PROMPT)
+    explainer = Assistant(project_root, project_config_dir, model_factory(), tool_modules, False, EXPLAIN_PROPOSAL_PROMPT)
     return explainer.run_turn(build_explain_message(proposal, changed_lines), work)
 
 
@@ -283,27 +400,57 @@ def find_edited_lines(proposal: EditProposal, project_root: str) -> Tuple[int, i
     return start, end
 
 
+def setup_project(
+    arguments: ProjectManagerArguments,
+    model_factory: Callable[[], ModelSession],
+    tool_loader: Callable[[], List[Any]],
+    work: WorkContext
+) -> None:
+    assistant = Assistant(
+        arguments.project_root,
+        arguments.project_config_dir,
+        model_factory(),
+        tool_loader(),
+        True,
+        SETUP_PROMPT,
+        SETUP_DIRECTORY
+    )
+    assistant.run_turn("Set up this project.", work)
+    if work.cancel_event.is_set():
+        return
+    if not has_real_configuration(arguments.project_config_dir):
+        raise RuntimeError("The AI did not create a configuration.")
+    result = compilation_work(arguments)(work)
+    if result is None or result[0] != 0:
+        raise RuntimeError("The compilation script of the AI does not build the project.")
+
 class Assistant:
     """The conversation of the panel. ``run_turn`` runs on a worker thread, one turn at a time."""
 
     def __init__(
             self,
             project_root: str,
+            project_config_dir: str,
             model: ModelSession,
             tool_modules: Sequence[ToolModule],
+            allow_edits: bool,
             system_prompt: str = SYSTEM_PROMPT,
             source_dir: str = "."
     ) -> None:
         self.project_root = project_root
+        self.projec_config_dir = project_config_dir
         self._model = model
         self._modules = {module.TOOL.name: module for module in tool_modules}
         self._next_proposal = 1
+        self._allow_edits = allow_edits
         self._ctx: Any = None  # the mcp_server ToolContext, created on the first DiscoPoP tool call (its caches)
         self.tools = [
             ToolSpec(m.TOOL.name, m.TOOL.description, _without_project_path(m.TOOL.inputSchema)) for m in tool_modules
-        ] + [_READ_SOURCE, _PROPOSE_EDIT]
+        ] + [_READ_SOURCE, _LIST_FILES, _SET_COMPILER_SETTINGS] + ([_PROPOSE_EDIT] if allow_edits else [])
         self._system_prompt = system_prompt
         self._source_dir = source_dir
+        root = Path(project_root).resolve()
+        self._source_root = root if source_dir == "." else resolve_in_project(project_root, source_dir)
 
     @property
     def tool_modules(self) -> List[ToolModule]:
@@ -343,8 +490,13 @@ class Assistant:
         try:
             if call.name == _READ_SOURCE.name:
                 return ToolResult(call.id, self._read_source(call.arguments))
-            if call.name == _PROPOSE_EDIT.name:
+            if self._allow_edits and call.name == _PROPOSE_EDIT.name:
                 return ToolResult(call.id, self._propose_edit(call.arguments, turn))
+            if call.name == _LIST_FILES.name:
+                return ToolResult(call.id, self._list_files(call.arguments))
+            if call.name == _SET_COMPILER_SETTINGS.name:
+                self._set_compiler_settings(call.arguments)
+                return ToolResult(call.id, "Successfully set compiler settings.")
             if call.name in self._modules:
                 return self._call_discopop(call, work)
             return ToolResult(call.id, f"There is no tool {call.name}.", is_error=True)
@@ -406,6 +558,48 @@ class Assistant:
         turn.proposals.append(proposal)
         return f"Proposal {proposal.id} recorded; the user reviews it after your answer. The file is unchanged."
 
+    def _list_files(self, arguments: Dict[str, Any]) -> str:
+        root = Path(self.project_root).resolve()
+        given_dir = arguments.get("directory")
+        start = self._resolve_sources(str(given_dir)) if given_dir else self._source_root
+        if not start.is_dir():
+            raise ValueError(f"Directory {given_dir} does not exist as part of the project.")
+        files: List[str] = []
+        for dirpath, dirnames, filenames in os.walk(start):
+            dirnames[:] = sorted(
+                d for d in dirnames if d not in _SKIPPED_DIRS and not Path(dirpath, d, "CMakeCache.txt").is_file()
+            )
+            for name in sorted(filenames):
+                if len(files) == MAX_LISTED_FILES:
+                    return "\n".join(files) + f"\n(only the first {MAX_LISTED_FILES} files are shown)"
+                path = Path(dirpath, name)
+                try:
+                    files.append(f"{path.relative_to(root)} ({path.stat().st_size} bytes)")
+                except OSError:
+                    logging.getLogger("Assistant").warning(f"Could not read {path.relative_to(root)}.")
+                    continue
+        return "\n".join(files) or "(no files)"
+
+    def _resolve_sources(self, relative: str) -> Path:
+        path = (Path(self.project_root) / relative).resolve()
+        if path != self._source_root and self._source_root not in path.parents:
+            raise ValueError(f"{relative} is outside {self._source_dir}. You can only access files in "
+                             f"{self._source_dir}.")
+        return path
+
+    def _set_compiler_settings(self, arguments: Dict[str, Any]) -> None:
+        configurations.write_seq_settings(
+            self.projec_config_dir,
+            WizardData(
+                cc=arguments.get("cc", ""),
+                cxx=arguments.get("cxx", ""),
+                cflags=arguments.get("cflags", ""),
+                cxxflags=arguments.get("cxxflags", "")
+            )
+        )
+
+    def _set_compile_script(self):
+        ...
 
 def _summary(arguments: Dict[str, Any]) -> str:
     return ", ".join(f"{k}={v!r}" if len(repr(v)) <= 40 else f"{k}=…" for k, v in arguments.items())
