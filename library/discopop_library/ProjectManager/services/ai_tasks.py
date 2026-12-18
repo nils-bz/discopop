@@ -4,15 +4,17 @@ from pathlib import Path
 from typing import List, Optional, Callable
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
-from discopop_library.ProjectManager.services import assistant, wizard, incremental_script
-from discopop_library.ProjectManager.services.assistant import ToolModule, ModelSession, Assistant
+from discopop_library.ProjectManager.services import assistant, callpath_pruning_advisor, incremental_script, wizard
+from discopop_library.ProjectManager.services import callpath_pruning
+from discopop_library.ProjectManager.services.assistant import Assistant, LocalTool, ModelSession, ToolModule
+from discopop_library.ProjectManager.services.callpath_pruning_advisor import PruningDecision
 from discopop_library.ProjectManager.services.configurations import (
     existing_shared_incremental_script,
     has_real_configuration,
     write_shared_incremental_script,
 )
 from discopop_library.ProjectManager.services.jobs import WorkContext
-from discopop_library.ProjectManager.services.project_state import ConfigurationsChanged
+from discopop_library.ProjectManager.services.project_state import CallpathPruningChanged, ConfigurationsChanged
 from discopop_library.ProjectManager.services.wizard import compilation_work
 from discopop_library.ProjectManager.utilities.deriveSettingsFiles import derive_settings_files
 
@@ -24,10 +26,20 @@ class PredefinedAITask(ABC):
     running_message: str
     success_message: str = "The task was completed successfully."
     requires_edits: bool
+    # whether the model may set the compilers and flags (``set_compiler_settings``)
+    compiler_settings: bool = True
 
     @abstractmethod
     def load_tools(self) -> List[ToolModule]:
         ...
+
+    def local_tools(self, arguments: ProjectManagerArguments) -> List[LocalTool]:
+        """Tools the task implements itself (beyond the MCP tool modules of ``load_tools``)."""
+        return []
+
+    def report(self, arguments: ProjectManagerArguments) -> str:
+        """The message shown to the user after a successful run/"""
+        return self.success_message
 
     @abstractmethod
     def system_prompt(self, arguments: ProjectManagerArguments) -> str:
@@ -114,6 +126,62 @@ class AutomatedAISetupTask(PredefinedAITask):
         return None
 
 
+class CallpathPruningTask(PredefinedAITask):
+    """The AI decides whether the profiling build of ``config`` prunes call path states, and with which parameters
+    (``services/callpath_pruning_advisor.py``). The user gets the decision and its reason."""
+
+    title = "Call Path Pruning"
+    running_message = "AI is deciding about call path pruning."
+    requires_edits = False
+    compiler_settings = False
+
+    def __init__(self, config: Optional[str]) -> None:
+        self.config = config
+        self.decisions: List[PruningDecision] = []
+
+    def load_tools(self) -> List[ToolModule]:
+        return []
+
+    def local_tools(self, arguments: ProjectManagerArguments) -> List[LocalTool]:
+        return callpath_pruning_advisor.local_tools(arguments, self.config, self.decisions)
+
+    def system_prompt(self, arguments: ProjectManagerArguments) -> str:
+        return callpath_pruning_advisor.PROMPT
+
+    def user_message(self) -> str:
+        return "Decide about call path pruning for this project."
+
+    def precondition_error(self, arguments: ProjectManagerArguments) -> Optional[str]:
+        any_class = ",".join(callpath_pruning.HOTNESS_CHOICES)
+        if callpath_pruning.current_hotspots_file(arguments, self.config, hotness=any_class) is None:
+            return (
+                "Call path pruning needs current hotspot detection results, but "
+                + callpath_pruning.why_no_hotspots_file(arguments, self.config, any_class)
+                + ". Run the Hotspots stage first."
+            )
+        return None
+
+    def verify(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
+        if not self.decisions:
+            raise RuntimeError("The AI did not store a decision.")
+        if callpath_pruning.load_callpath_pruning(arguments.project_dir) != self.decisions[-1].setting:
+            raise RuntimeError("The stored call path pruning setting differs from the AI's decision.")
+
+    def finish(self, arguments: ProjectManagerArguments, work: WorkContext) -> None:
+        if not self.decisions:
+            return
+        work.output(callpath_pruning_advisor.describe(self.decisions[-1].setting) + ".\n")
+
+    def report(self, arguments: ProjectManagerArguments) -> str:
+        if not self.decisions:
+            return self.success_message
+        decision = self.decisions[-1]
+        return callpath_pruning_advisor.describe(decision.setting) + ".\n\n" + decision.reason
+
+    def changes(self) -> List[object]:
+        return [CallpathPruningChanged()] if self.decisions else []
+
+
 def run_ai_task(
     task: PredefinedAITask,
     arguments: ProjectManagerArguments,
@@ -128,7 +196,9 @@ def run_ai_task(
         task.load_tools(),
         task.requires_edits,
         task.system_prompt(arguments),
-        task.source_dir()
+        task.source_dir(),
+        local_tools=task.local_tools(arguments),
+        compiler_settings=task.compiler_settings,
     )
     assistant.run_turn(task.user_message(), work)
     if not work.cancel_event.is_set():

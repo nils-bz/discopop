@@ -9,14 +9,14 @@
 """The "Call path pruning" card of the Build stage: the project setting of ``services/callpath_pruning.py``, its
 parameters and the notice that current hotspot results exist while pruning is off (or are missing while it is on)."""
 
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QSpinBox, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QPushButton, QSpinBox, QWidget
 
 from discopop_library.ProjectManager.ProjectManagerArguments import ProjectManagerArguments
 from discopop_library.ProjectManager.qt_gui import widgets
 from discopop_library.ProjectManager.qt_gui.status import StatusLine
-from discopop_library.ProjectManager.services import callpath_pruning
+from discopop_library.ProjectManager.services import callpath_pruning, callpath_pruning_advisor
 from discopop_library.ProjectManager.services.project_state import (
     CallpathPruningChanged,
     ConfigChanged,
@@ -39,9 +39,18 @@ DEPTH_HINT = "Calls below a hot function whose call paths are kept."
 HOTNESS_HINT = (
     "Classes of the hotspot detection that count as hot; at least one. Functions of other classes are pruned."
 )
+AI_BUTTON_TEXT = "Let the AI decide"
+AI_TOOLTIP = (
+    "An AI agent reads the hotspot results, the size of the call tree and the hot code, then switches pruning on or"
+    " off, chooses the parameters and tells you why. You can change the setting afterwards."
+)
 UNCLASSIFIED_HINT = (
     "Functions the hotspot detection did not classify: keep their call paths or fold them into the caller."
 )
+
+
+def _ignore(_result: object) -> None:
+    """Drops the result of a callback (whether the AI task started: it reports itself)."""
 
 
 class CallpathPruningSection(widgets.FormSection):
@@ -54,6 +63,8 @@ class CallpathPruningSection(widgets.FormSection):
         project_state: ProjectState,
         status: StatusLine,
         parent: Optional[QWidget] = None,
+        *,
+        decide_with_ai: Optional[Callable[[], object]] = None,
     ) -> None:
         super().__init__(TITLE, parent)
         self.arguments = arguments
@@ -85,6 +96,16 @@ class CallpathPruningSection(widgets.FormSection):
         self.unclassified.addItems(callpath_pruning.UNCLASSIFIED_CHOICES)
         self.unclassified.setCurrentText(stored.unclassified)
         self.add_row("Unclassified functions", self.unclassified, UNCLASSIFIED_HINT)
+        self.ai_button: Optional[QPushButton] = None
+        if decide_with_ai is not None:
+            self.ai_button = widgets.create_button(
+                AI_BUTTON_TEXT,
+                lambda: _ignore(decide_with_ai()),
+                tooltip=AI_TOOLTIP
+            )
+            self.add_widget(widgets.hbox(self.ai_button, None, margins=0))
+        self.decision_label = widgets.caption_label("")
+        self.add_widget(self.decision_label)
         self.notice = widgets.WarningBanner()
         self.add_widget(self.notice)
         self.checkbox.toggled.connect(lambda _checked: self._changed())
@@ -93,6 +114,9 @@ class CallpathPruningSection(widgets.FormSection):
         self.unclassified.currentTextChanged.connect(lambda _text: self._changed())
         for event_type in (HotspotsChanged, ProjectDirectoriesChanged, ConfigChanged):
             project_state.subscribe(event_type, lambda _event: self.refresh_notice())
+        # the setting changed elsewhere (the AI, another card): show it, so a later click does not store the old
+        # values of the other widgets again
+        project_state.subscribe(CallpathPruningChanged, lambda _event: self.reload())
         self.refresh_notice()
 
     def set_active(self, active: bool) -> None:
@@ -163,7 +187,10 @@ class CallpathPruningSection(widgets.FormSection):
         self.refresh_notice()
 
     def refresh_notice(self) -> None:
-        """Current hotspot results exist but pruning is off, or it is on without them."""
+        """Current hotspot results exist but pruning is off, or it is on without them. The AI's last decision."""
+        note = callpath_pruning_advisor.decision_note(self.arguments.project_dir)
+        self.decision_label.setText(note)
+        self.decision_label.setVisible(bool(note) and self._active)
         config = self.project_state.current_config
         text = callpath_pruning.inactive_warning(
             self.arguments, config, at_setting=True

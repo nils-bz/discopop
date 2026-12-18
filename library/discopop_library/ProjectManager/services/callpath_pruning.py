@@ -150,7 +150,11 @@ def _hotspots_facts(dot_dp: str) -> Optional[Tuple[str, FrozenSet[str], str]]:
     return (path, *_file_facts[key])
 
 
-def current_hotspots_file(arguments: ProjectManagerArguments, config: Optional[str]) -> Optional[str]:
+def current_hotspots_file(
+    arguments: ProjectManagerArguments,
+    config: Optional[str],
+    hotness: Optional[str] = None
+) -> Optional[str]:
     """The absolute path of ``Hotspots.json`` if it is current, else None.
 
     Current: it exists, classifies at least one region with one of the configured hotness classes (otherwise there
@@ -158,10 +162,11 @@ def current_hotspots_file(arguments: ProjectManagerArguments, config: Optional[s
     created with other project directories than the stored ones (``stale_directories_message``) and the sources
     did not change since the instrumented build it belongs to (the same rule as the *Hotspot Detection* stage: the
     functions and lines of the file would not fit any more). ``config`` is the configuration whose build is
-    compared; without one, the sources are not compared.
+    compared; without one, the sources are not compared. ``hotness`` replaces the stored hot classes to allow checking
+    a setting before it is stored.
     """
     facts = _hotspots_facts(arguments.dot_dp)
-    if facts is None or not facts[1] & hotness_classes(load_callpath_pruning(arguments.project_dir).hotness):
+    if facts is None or not facts[1] & hotness_classes(_hotness_of(arguments, hotness)):
         return None
     if stale_directories_message(arguments.dot_dp, "hd", arguments.project_dir) is not None:
         return None
@@ -175,12 +180,20 @@ def current_hotspots_file(arguments: ProjectManagerArguments, config: Optional[s
     return facts[0]
 
 
-def why_no_hotspots_file(arguments: ProjectManagerArguments, config: Optional[str]) -> str:
+def _hotness_of(arguments: ProjectManagerArguments, hotness: Optional[str]) -> str:
+    return load_callpath_pruning(arguments.project_dir).hotness if hotness is None else hotness
+
+
+def why_no_hotspots_file(
+    arguments: ProjectManagerArguments,
+    config: Optional[str],
+    hotness: Optional[str] = None
+) -> str:
     """Why :func:`current_hotspots_file` finds no current ``Hotspots.json`` (for a message; "" if it does)."""
     facts = _hotspots_facts(arguments.dot_dp)
     if facts is None:
         return "there are no hotspot detection results"
-    if not facts[1] & hotness_classes(load_callpath_pruning(arguments.project_dir).hotness):
+    if not facts[1] & hotness_classes(_hotness_of(arguments, hotness)):
         return "the hotspot detection results classify no region with one of the selected hot classes"
     stale_directories = stale_directories_message(arguments.dot_dp, "hd", arguments.project_dir)
     if stale_directories is not None:

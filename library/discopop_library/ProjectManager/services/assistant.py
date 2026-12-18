@@ -185,6 +185,15 @@ class ToolSpec:
 
 
 @dataclass(frozen=True)
+class LocalTool:
+    """A tool the GUI implements itself for one task: ``handle`` gets the arguments of the call and returns the text
+    for the model; an exception is passed to the model as an error, so it can correct its call."""
+
+    spec: ToolSpec
+    handle: Callable[[Dict[str, Any]], str]
+
+
+@dataclass(frozen=True)
 class ToolCall:
     id: str
     name: str
@@ -450,18 +459,25 @@ class Assistant:
             tool_modules: Sequence[ToolModule],
             allow_edits: bool,
             system_prompt: str = SYSTEM_PROMPT,
-            source_dir: str = "."
+            source_dir: str = ".",
+            local_tools: Sequence[LocalTool] = (),
+            compiler_settings: bool = True,
     ) -> None:
         self.project_root = project_root
         self.projec_config_dir = project_config_dir
         self._model = model
         self._modules = {module.TOOL.name: module for module in tool_modules}
+        self._local_tools = {tool.spec.name: tool for tool in local_tools}
+        self._compiler_settings = compiler_settings
         self._next_proposal = 1
         self._allow_edits = allow_edits
         self._ctx: Any = None  # the mcp_server ToolContext, created on the first DiscoPoP tool call (its caches)
         self.tools = [
             ToolSpec(m.TOOL.name, m.TOOL.description, _without_project_path(m.TOOL.inputSchema)) for m in tool_modules
-        ] + [_READ_SOURCE, _LIST_FILES, _SET_COMPILER_SETTINGS] + ([_PROPOSE_EDIT] if allow_edits else [])
+        ] + [_READ_SOURCE, _LIST_FILES]
+        self.tools += [_SET_COMPILER_SETTINGS] if compiler_settings else []
+        self.tools += [_PROPOSE_EDIT] if allow_edits else []
+        self.tools += [tool.spec for tool in local_tools]
         self._system_prompt = system_prompt
         self._source_dir = source_dir
         root = Path(project_root).resolve()
@@ -503,13 +519,15 @@ class Assistant:
         if call.error is not None:
             return ToolResult(call.id, call.error, is_error=True)
         try:
+            if call.name in self._local_tools:
+                return ToolResult(call.id, self._local_tools[call.name].handle(call.arguments))
             if call.name == _READ_SOURCE.name:
                 return ToolResult(call.id, self._read_source(call.arguments))
             if self._allow_edits and call.name == _PROPOSE_EDIT.name:
                 return ToolResult(call.id, self._propose_edit(call.arguments, turn))
             if call.name == _LIST_FILES.name:
                 return ToolResult(call.id, self._list_files(call.arguments))
-            if call.name == _SET_COMPILER_SETTINGS.name:
+            if self._compiler_settings and call.name == _SET_COMPILER_SETTINGS.name:
                 self._set_compiler_settings(call.arguments)
                 return ToolResult(call.id, "Successfully set compiler settings.")
             if call.name in self._modules:

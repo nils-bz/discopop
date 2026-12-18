@@ -81,7 +81,7 @@ class PredefinedAITaskExecutor:
         elif event.error is not None:
             icon, message = QMessageBox.Icon.Critical, f"{task.title} failed. Error: {event.error}."
         else:
-            icon, message = (QMessageBox.Icon.Information, task.success_message)
+            icon, message = (QMessageBox.Icon.Information, task.report(self._arguments))
         for change in task.changes():
             self._project_state.publish(change)
         self._status.set(message, widgets.STATUS_OK if event.error is None else widgets.STATUS_FAIL, reset_ms=5000)

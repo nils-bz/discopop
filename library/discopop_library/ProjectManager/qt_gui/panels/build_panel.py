@@ -107,6 +107,7 @@ class BuildPanel(Panel):
         parent: Optional[QWidget] = None,
         *,
         run_state_changed: Optional[Callable[[bool], None]] = None,
+        decide_callpath_pruning: Optional[Callable[[], object]] = None,
     ) -> None:
         super().__init__(arguments, project_state, status, parent)
         self.tabs = tabs
@@ -137,7 +138,9 @@ class BuildPanel(Panel):
         target.add_widget(widgets.hbox(self.goto_setup_button, None, margins=0))
 
         self.shared_build = SharedBuildSection(arguments, project_state)
-        self.callpath_pruning = CallpathPruningSection(arguments, project_state, status)
+        self.callpath_pruning = CallpathPruningSection(
+            arguments, project_state, status, decide_with_ai=decide_callpath_pruning
+        )
         self.thread_count = BuildThreadCountSection(arguments, status)
         self.builds = BuildsAndRuns(arguments, changed=lambda: project_state.publish(ResultsChanged()), show_runs=False)
         self.fingerprint_ignore = FingerprintIgnoreSection(arguments, project_state, status)

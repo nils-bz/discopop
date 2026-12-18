@@ -57,7 +57,7 @@ def configs_dir(arguments: ProjectManagerArguments) -> Path:
 class FakeAssistant:
     """Stands in for the model: the turn does nothing, as the setup tools only write seq_settings.json."""
 
-    def __init__(self, *args: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         pass
 
     def run_turn(self, message: str, work: WorkContext) -> None:

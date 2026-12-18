@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from discopop_library.ProjectManager.services.ai_tasks import AutomatedAISetupTask
+from discopop_library.ProjectManager.services.ai_tasks import AutomatedAISetupTask, CallpathPruningTask
 
 from discopop_library.ProjectManager.qt_gui.ai_task_executor import PredefinedAITaskExecutor
 
@@ -251,7 +251,14 @@ class MainWindow(QMainWindow):
             self,
             run_state_changed=lambda running: self._run_state_changed(self.execute_panel, running),
         )
-        self.build_panel = BuildPanel(args, state, status, self, run_state_changed=self._build_state_changed)
+        self.build_panel = BuildPanel(
+            args,
+            state,
+            status,
+            self,
+            run_state_changed=self._build_state_changed,
+            decide_callpath_pruning=lambda: self._ai_tasks.run(CallpathPruningTask(state.current_config)),
+        )
         self.setup_panel = SetupPanel(args, state, status, self)
         self.editor_panel = EditorPanel(args, state, status, self)
         self.report_panel = ReportPanel(args, state, status, self.execute_panel.console.append_text)
