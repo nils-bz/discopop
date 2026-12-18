@@ -16,6 +16,8 @@ panel into another: the publisher no longer knows who is listening.
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Type, TypeVar
 
+from discopop_library.ProjectManager.services.suggestions import SuggestionInfo
+
 E = TypeVar("E")
 
 
@@ -77,6 +79,14 @@ class LlmConfigChanged:
 @dataclass(frozen=True)
 class AutotuningFinished:
     """An autotuning run ended successfully; its selection of suggestions is the new current one."""
+
+
+@dataclass(frozen=True)
+class SuggestionExplanationRequested:
+    """The user requested the explanation of a parallelization suggestion."""
+    suggestion: SuggestionInfo
+    corresponding_patch: str
+
 
 
 class ProjectState:

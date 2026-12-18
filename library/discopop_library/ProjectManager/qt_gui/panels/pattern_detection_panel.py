@@ -76,7 +76,7 @@ from discopop_library.ProjectManager.services.project_state import (
     ProjectDirectoriesChanged,
     SourcesChanged,
     ProjectState,
-    ResultsChanged,
+    ResultsChanged, SuggestionExplanationRequested,
 )
 from discopop_library.ProjectManager.services.requests import ExplorerRequest
 from discopop_library.ProjectManager.services.patches import discover_patches
@@ -173,6 +173,7 @@ class PatternDetectionPanel(Panel):
         self.browser: Optional[QWidget] = None
         self._selected: Optional[SuggestionInfo] = None
         self._selected_blocked: Optional[BlockedLoop] = None
+        self._selected_patch: Optional[str] = None
 
         self.hotspot_hint = self._build_hotspot_hint()
         self.basis_card = self._build_basis_card()
@@ -194,7 +195,10 @@ class PatternDetectionPanel(Panel):
         self.vscode_button = widgets.create_button(
             "Show Suggestions in VSCode", self.open_in_vscode, tooltip="Open the suggestions in VSCode"
         )
-        for button in (self.browse_button, self.vscode_button):
+        self.explain_button = widgets.create_button(
+            "Explain", self.explain_selected, tooltip="Let an AI agent explain the suggestion."
+        )
+        for button in (self.browse_button, self.vscode_button, self.explain_button):
             button.setObjectName(widgets.COMPACT_NAME)
             button.setEnabled(False)
             self.table.footer_layout.addWidget(button)
@@ -676,6 +680,7 @@ class PatternDetectionPanel(Panel):
     def _show_blocked(self, loop: BlockedLoop) -> None:
         self.open_vscode_button.setEnabled(bool(loop.file_path) and loop.start_line > 0)
         self.detail_title.setText(f"Blocked loop {loop.id}")
+        self.explain_button.setEnabled(False)
         while self.detail_form.rowCount():
             self.detail_form.removeRow(0)
         for label, value in blocked_detail_fields(loop):
@@ -702,6 +707,7 @@ class PatternDetectionPanel(Panel):
     def _on_suggestion_selected(self, info: Optional[SuggestionInfo]) -> None:
         self._selected = info
         self.open_vscode_button.setEnabled(info is not None)
+        self.explain_button.setEnabled(info is not None)
         self.patch_stack.setCurrentWidget(self.patch_view)
         if info is None:
             self.detail_title.setText("")
@@ -718,7 +724,8 @@ class PatternDetectionPanel(Panel):
             value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.detail_form.addRow(label + ":", value_label)
         filenames = discover_patches(self.arguments.dot_dp).get(info.id, [])
-        self.patch_view.set_diff(suggestion_browser.read_suggestion_patches(self.arguments.dot_dp, info.id, filenames))
+        self._selected_patch = suggestion_browser.read_suggestion_patches(self.arguments.dot_dp, info.id, filenames)
+        self.patch_view.set_diff(self._selected_patch)
         self.detail_stack.setCurrentWidget(self.detail_body)
 
     def open_selected_in_vscode(self) -> None:
@@ -751,3 +758,10 @@ class PatternDetectionPanel(Panel):
             dialogs.show_error(self, "Failed to open VSCode", f"Could not launch VSCode:\n{e}")
             return
         self.status.set("Opening project in VSCode...", widgets.STATUS_BUSY, reset_ms=3000)
+
+    def explain_selected(self) -> None:
+        selected = self._selected
+        if selected is None:
+            dialogs.show_warning(self, "Failed to Explain", "Select a suggestion first.")
+            return
+        self.project_state.publish(SuggestionExplanationRequested(selected, self._selected_patch))

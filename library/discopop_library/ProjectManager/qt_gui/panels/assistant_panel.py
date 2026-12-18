@@ -32,6 +32,7 @@ from discopop_library.ProjectManager.qt_gui import dialogs, widgets
 from discopop_library.ProjectManager.qt_gui.job_adapter import start_work
 from discopop_library.ProjectManager.qt_gui.panel import Panel
 from discopop_library.ProjectManager.qt_gui.status import StatusLine
+from discopop_library.ProjectManager.services import assistant
 from discopop_library.ProjectManager.services.assistant import (
     Assistant,
     ModelSession,
@@ -47,7 +48,7 @@ from discopop_library.ProjectManager.services.jobs import (
     WorkRunner,
     WorkStatus,
 )
-from discopop_library.ProjectManager.services.project_state import ProjectState
+from discopop_library.ProjectManager.services.project_state import ProjectState, SuggestionExplanationRequested
 
 CHAT_TITLE = "Chat"
 BUSY_PREFIX = "● "
@@ -272,6 +273,11 @@ class AssistantPanel(Panel):
         for side in (QTabBar.ButtonPosition.LeftSide, QTabBar.ButtonPosition.RightSide):
             self.tabs.tabBar().setTabButton(0, side, None)
 
+        self.project_state.subscribe(
+            SuggestionExplanationRequested,
+            lambda _event: self._handle_suggestion_explanation_requested(_event)
+        )
+
     def open_chat(
         self,
         title: str,
@@ -312,4 +318,21 @@ class AssistantPanel(Panel):
     def _create_assistant(self) -> Assistant:
         return Assistant(
             self.arguments.project_root, self.arguments.project_config_dir, self._model_factory(), self._tool_loader()
+        )
+
+    def _create_explain_assistant(self) -> Assistant:
+        return Assistant(
+            self.arguments.project_root,
+            self.arguments.project_config_dir,
+            self._model_factory(),
+            assistant.load_explain_tools(),
+            system_prompt=assistant.EXPLAIN_PROPOSAL_PROMPT,
+            compiler_settings=False,
+        )
+
+    def _handle_suggestion_explanation_requested(self, event: SuggestionExplanationRequested) -> None:
+        self.open_chat(
+            f"Explain Suggestion {event.suggestion.id}",
+            self._create_explain_assistant,
+            assistant.build_explain_message(event.suggestion, event.corresponding_patch)
         )

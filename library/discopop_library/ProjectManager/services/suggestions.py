@@ -80,6 +80,7 @@ class SuggestionInfo:
     pragma: str = ""
     function: str = ""
     hotness: str = ""  # "YES" / "MAYBE" / "NO", "" if unknown
+    origin: str = "" # "AI" / "UI"
     variables: Tuple[Tuple[str, str], ...] = ()  # (label, value) of the data sharing clauses that are not empty
     # the files the patches modify that lie outside the project; they are only applied on explicit request
     outside_files: Tuple[str, ...] = ()
