@@ -25,7 +25,6 @@ class PredefinedAITask(ABC):
     title: str
     running_message: str
     success_message: str = "The task was completed successfully."
-    requires_edits: bool
     # whether the model may set the compilers and flags (``set_compiler_settings``)
     compiler_settings: bool = True
 
@@ -76,8 +75,6 @@ class AutomatedAISetupTask(PredefinedAITask):
     title = "Automated AI Setup"
     success_message = "The project has been setup successfully."
     running_message = "AI is currently setting up the project."
-    # no review of proposed edits during the setup: the AI must not change the user's files
-    requires_edits = False
 
     def load_tools(self) -> List[ToolModule]:
         return assistant.load_setup_tools()
@@ -132,7 +129,6 @@ class CallpathPruningTask(PredefinedAITask):
 
     title = "Call Path Pruning"
     running_message = "AI is deciding about call path pruning."
-    requires_edits = False
     compiler_settings = False
 
     def __init__(self, config: Optional[str]) -> None:
@@ -194,7 +190,6 @@ def run_ai_task(
         arguments.project_config_dir,
         model_factory(),
         task.load_tools(),
-        task.requires_edits,
         task.system_prompt(arguments),
         task.source_dir(),
         local_tools=task.local_tools(arguments),
