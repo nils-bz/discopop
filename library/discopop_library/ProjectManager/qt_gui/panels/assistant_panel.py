@@ -74,7 +74,7 @@ class ChatTab(QWidget):
     """One conversation with its assistant, its transcript, its input and the turn that runs.
 
     ``create_assistant`` runs on a worker thread, so it must not touch widgets. ``first_message`` is sent as soon as
-    the assistant exists.
+    the assistant exists. The transcript shows ``first_message_label`` in its place, if there is one.
     """
 
 
@@ -86,6 +86,7 @@ class ChatTab(QWidget):
         project_state: ProjectState,
         status: StatusLine,
         first_message: Optional[str] = None,
+        first_message_label: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -94,6 +95,7 @@ class ChatTab(QWidget):
         self._assistant: Optional[Assistant] = None
         self._assistant_init_error: Optional[str] = None
         self._first_message = first_message
+        self._first_message_label = first_message_label
         self._runner: Optional[WorkRunner] = None
         self._thinking_shown = False
 
@@ -143,9 +145,9 @@ class ChatTab(QWidget):
         if self._init_runner is not None:
             self._init_runner.cancel()
 
-    def _start_turn(self, assistant: Assistant, text: str) -> None:
+    def _start_turn(self, assistant: Assistant, text: str, label: Optional[str] = None) -> None:
         self._runner = start_work(self, lambda work: assistant.run_turn(text, work), self._handle)
-        self._append("You", text)
+        self._append("You", text if label is None else f"[{label}]")
         self.status.set("Assistant working ...", widgets.STATUS_BUSY)
         self._update_buttons()
         self.busy_changed.emit(True)
@@ -224,7 +226,7 @@ class ChatTab(QWidget):
         if self._assistant is None:
             self._append("error", self._init_error_message())
         else:
-            self._start_turn(self._assistant, self._first_message)
+            self._start_turn(self._assistant, self._first_message, self._first_message_label)
 
     def _init_error_message(self) -> str:
         if self._assistant_init_error is not None:
@@ -282,14 +284,15 @@ class AssistantPanel(Panel):
         self,
         title: str,
         create_assistant: Callable[[], Assistant],
-        first_message: Optional[str] = None
+        first_message: Optional[str] = None,
+        first_message_label: Optional[str] = None,
     ) -> ChatTab:
         """Open a tab with a conversation of its own and show it (see :class:`ChatTab` for the arguments).
 
         The tabs run independently of each other meaning that an assistant of a new tab should only get tools that do
         not write to ``.discopop``, as the user's chat may be running the pipeline (``gather_data``) at the same time.
         """
-        chat = ChatTab(create_assistant, self.project_state, self.status, first_message)
+        chat = ChatTab(create_assistant, self.project_state, self.status, first_message, first_message_label)
         self.tabs.setCurrentIndex(self.tabs.addTab(chat, title))
         self.tabs.setTabToolTip(self.tabs.indexOf(chat), title)
         chat.busy_changed.connect(lambda busy: self._show_busy(chat, title, busy))
@@ -332,7 +335,8 @@ class AssistantPanel(Panel):
 
     def _handle_suggestion_explanation_requested(self, event: SuggestionExplanationRequested) -> None:
         self.open_chat(
-            f"Explain Suggestion {event.suggestion.id}",
+            f"Suggestion {event.suggestion.id}",
             self._create_explain_assistant,
-            assistant.build_explain_message(event.suggestion, event.corresponding_patch)
+            assistant.build_explain_message(event.suggestion, event.corresponding_patch),
+            f"Explain suggestion {event.suggestion.id}",
         )

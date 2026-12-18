@@ -173,7 +173,7 @@ class PatternDetectionPanel(Panel):
         self.browser: Optional[QWidget] = None
         self._selected: Optional[SuggestionInfo] = None
         self._selected_blocked: Optional[BlockedLoop] = None
-        self._selected_patch: Optional[str] = None
+        self._selected_patch: str = ""
 
         self.hotspot_hint = self._build_hotspot_hint()
         self.basis_card = self._build_basis_card()

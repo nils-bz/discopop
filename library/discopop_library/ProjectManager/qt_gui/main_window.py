@@ -95,7 +95,7 @@ from discopop_library.ProjectManager.services.project_state import (
     ProjectDirectoriesChanged,
     SourcesChanged,
     ProjectState,
-    ResultsChanged,
+    ResultsChanged, SuggestionExplanationRequested,
 )
 from discopop_library.BlockerResolution.prompt_store import custom_prompt_dir
 from discopop_library.ProjectManager.services.suggestions import suggestions_fingerprint
@@ -333,6 +333,7 @@ class MainWindow(QMainWindow):
         state.subscribe(LlmConfigChanged, lambda _event: self.blocker_resolution_panel.reload_connections())
         state.subscribe(LlmConfigChanged, lambda _event: self.patch_repair_panel.reload_connections())
         QShortcut(QKeySequence.StandardKey.Save, self, self.save_shortcut)
+        state.subscribe(SuggestionExplanationRequested, lambda _event: self._show_assistant())
 
     def _build_menu_bar(self) -> None:
         """The menu bar: "View" with "Reset" (the layout as at the start), "Settings" with the LLM configuration
@@ -902,3 +903,7 @@ class MainWindow(QMainWindow):
         if width > 0:
             self._right_width = width
         self.right_toggle.setChecked(width > 0)
+
+    def _show_assistant(self) -> None:
+        if self.splitter.sizes()[2] == 0:
+            self.toggle_right_panel()
